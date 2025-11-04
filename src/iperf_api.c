@@ -3607,6 +3607,18 @@ iperf_stats_callback(struct iperf_test *test)
 	    temp.jitter = sp->jitter;
 	    temp.outoforder_packets = sp->outoforder_packets;
 	    temp.cnt_error = sp->cnt_error;
+
+	    /* Copy interval latency statistics */
+	    temp.latency_min = sp->interval_latency_min;
+	    temp.latency_max = sp->interval_latency_max;
+	    temp.latency_sum = sp->interval_latency_sum;
+	    temp.latency_count = sp->interval_latency_count;
+
+	    /* Reset interval latency stats for next interval */
+	    sp->interval_latency_min = 0.0;
+	    sp->interval_latency_max = 0.0;
+	    sp->interval_latency_sum = 0.0;
+	    sp->interval_latency_count = 0;
 	}
 
 #if defined(HAVE_SCTP_H)
@@ -3771,6 +3783,8 @@ iperf_print_intermediate(struct iperf_test *test)
         int64_t total_packets = 0, lost_packets = 0;
         double avg_jitter = 0.0, lost_percent;
         int stream_must_be_sender = current_mode * current_mode;
+        double sum_latency_min = 0.0, sum_latency_max = 0.0, sum_latency_sum = 0.0;
+        int64_t sum_latency_count = 0;
 
         char *sum_name;
 
@@ -3802,6 +3816,17 @@ iperf_print_intermediate(struct iperf_test *test)
                     total_packets += irp->interval_packet_count;
                     lost_packets += irp->interval_cnt_error;
                     avg_jitter += irp->jitter;
+                    /* Accumulate latency statistics */
+                    if (irp->latency_count > 0) {
+                        if (sum_latency_count == 0 || irp->latency_min < sum_latency_min) {
+                            sum_latency_min = irp->latency_min;
+                        }
+                        if (irp->latency_max > sum_latency_max) {
+                            sum_latency_max = irp->latency_max;
+                        }
+                        sum_latency_sum += irp->latency_sum;
+                        sum_latency_count += irp->latency_count;
+                    }
                 }
             }
         }
@@ -3866,10 +3891,15 @@ iperf_print_intermediate(struct iperf_test *test)
                         else {
                             lost_percent = 0.0;
                         }
+                        /* Calculate average latency across all streams */
+                        double sum_latency_avg = 0.0;
+                        if (sum_latency_count > 0) {
+                            sum_latency_avg = sum_latency_sum / sum_latency_count;
+                        }
                         if (test->json_output)
-                            cJSON_AddItemToObject(json_interval, sum_name, iperf_json_printf("start: %f  end: %f  seconds: %f  bytes: %d  bits_per_second: %f  jitter_ms: %f  lost_packets: %d  packets: %d  lost_percent: %f  omitted: %b sender: %b", (double) start_time, (double) end_time, (double) irp->interval_duration, (int64_t) bytes, bandwidth * 8, (double) avg_jitter * 1000.0, (int64_t) lost_packets, (int64_t) total_packets, (double) lost_percent, test->omitting, stream_must_be_sender));
+                            cJSON_AddItemToObject(json_interval, sum_name, iperf_json_printf("start: %f  end: %f  seconds: %f  bytes: %d  bits_per_second: %f  jitter_ms: %f  lost_packets: %d  packets: %d  lost_percent: %f  latency_min_ms: %f  latency_avg_ms: %f  latency_max_ms: %f  latency_count: %d  omitted: %b sender: %b", (double) start_time, (double) end_time, (double) irp->interval_duration, (int64_t) bytes, bandwidth * 8, (double) avg_jitter * 1000.0, (int64_t) lost_packets, (int64_t) total_packets, (double) lost_percent, (double) sum_latency_min * 1000.0, (double) sum_latency_avg * 1000.0, (double) sum_latency_max * 1000.0, (int64_t) sum_latency_count, test->omitting, stream_must_be_sender));
                         else
-                            iperf_printf(test, report_sum_bw_udp_format, mbuf, start_time, end_time, ubuf, nbuf, avg_jitter * 1000.0, lost_packets, total_packets, lost_percent, test->omitting?report_omitted:"");
+                            iperf_printf(test, report_sum_bw_udp_format, mbuf, start_time, end_time, ubuf, nbuf, avg_jitter * 1000.0, lost_packets, total_packets, lost_percent, sum_latency_min * 1000.0, sum_latency_avg * 1000.0, sum_latency_max * 1000.0, test->omitting?report_omitted:"");
                     }
                 }
             }
@@ -3971,6 +4001,8 @@ iperf_print_results(struct iperf_test *test)
         double sender_time = 0.0, receiver_time = 0.0;
         struct iperf_time temp_time;
         double bandwidth;
+        double sum_latency_min = 0.0, sum_latency_max = 0.0, sum_latency_sum = 0.0;
+        int64_t sum_latency_count = 0;
 
         char mbuf[UNIT_LEN];
         int stream_must_be_sender = current_mode * current_mode;
@@ -4067,6 +4099,17 @@ iperf_print_results(struct iperf_test *test)
                     if (sp->omitted_cnt_error > -1)
                          lost_packets -= sp->omitted_cnt_error;
                     avg_jitter += sp->jitter;
+                    /* Accumulate cumulative latency statistics */
+                    if (sp->cumulative_latency_count > 0) {
+                        if (sum_latency_count == 0 || sp->cumulative_latency_min < sum_latency_min) {
+                            sum_latency_min = sp->cumulative_latency_min;
+                        }
+                        if (sp->cumulative_latency_max > sum_latency_max) {
+                            sum_latency_max = sp->cumulative_latency_max;
+                        }
+                        sum_latency_sum += sp->cumulative_latency_sum;
+                        sum_latency_count += sp->cumulative_latency_count;
+                    }
                 }
 
                 unit_snprintf(ubuf, UNIT_LEN, (double) bytes_sent, 'A');
@@ -4213,8 +4256,13 @@ iperf_print_results(struct iperf_test *test)
                                 iperf_printf(test, report_receiver_not_available_format, sp->socket);
                         }
                         else {
+                            /* Calculate average latency for this stream */
+                            double stream_latency_avg = 0.0;
+                            if (sp->cumulative_latency_count > 0) {
+                                stream_latency_avg = sp->cumulative_latency_sum / sp->cumulative_latency_count;
+                            }
                             if (sp->omitted_cnt_error > -1) {
-                                iperf_printf(test, report_bw_udp_format, sp->socket, mbuf, start_time, receiver_time, ubuf, nbuf, sp->jitter * 1000.0, (sp->cnt_error - sp->omitted_cnt_error), (receiver_packet_count - receiver_omitted_packet_count), lost_percent, report_receiver);
+                                iperf_printf(test, report_bw_udp_format, sp->socket, mbuf, start_time, receiver_time, ubuf, nbuf, sp->jitter * 1000.0, (sp->cnt_error - sp->omitted_cnt_error), (receiver_packet_count - receiver_omitted_packet_count), lost_percent, sp->cumulative_latency_min * 1000.0, stream_latency_avg * 1000.0, sp->cumulative_latency_max * 1000.0, report_receiver);
                             } else {
                                 iperf_printf(test, report_bw_udp_format_no_omitted_error, sp->socket, mbuf, start_time, receiver_time, ubuf, nbuf, sp->jitter * 1000.0, (receiver_packet_count - receiver_omitted_packet_count), report_receiver);
                             }
@@ -4333,7 +4381,7 @@ iperf_print_results(struct iperf_test *test)
                      */
                     if (! (test->role == 's' && !stream_must_be_sender) ) {
                         unit_snprintf(ubuf, UNIT_LEN, (double) total_sent, 'A');
-                        iperf_printf(test, report_sum_bw_udp_format, mbuf, start_time, sender_time, ubuf, nbuf, 0.0, (int64_t) 0, sender_total_packets, 0.0, report_sender);
+                        iperf_printf(test, report_sum_bw_udp_format, mbuf, start_time, sender_time, ubuf, nbuf, 0.0, (int64_t) 0, sender_total_packets, 0.0, 0.0, 0.0, 0.0, report_sender);
                     }
                     if (! (test->role == 's' && stream_must_be_sender) ) {
 
@@ -4346,7 +4394,12 @@ iperf_print_results(struct iperf_test *test)
                             bandwidth = 0.0;
                         }
                         unit_snprintf(nbuf, UNIT_LEN, bandwidth, test->settings->unit_format);
-                        iperf_printf(test, report_sum_bw_udp_format, mbuf, start_time, receiver_time, ubuf, nbuf, avg_jitter * 1000.0, lost_packets, receiver_total_packets, lost_percent, report_receiver);
+                        /* Calculate average latency across all streams */
+                        double sum_latency_avg = 0.0;
+                        if (sum_latency_count > 0) {
+                            sum_latency_avg = sum_latency_sum / sum_latency_count;
+                        }
+                        iperf_printf(test, report_sum_bw_udp_format, mbuf, start_time, receiver_time, ubuf, nbuf, avg_jitter * 1000.0, lost_packets, receiver_total_packets, lost_percent, sum_latency_min * 1000.0, sum_latency_avg * 1000.0, sum_latency_max * 1000.0, report_receiver);
                     }
                 }
             }
@@ -4559,10 +4612,17 @@ print_interval_results(struct iperf_test *test, struct iperf_stream *sp, cJSON *
 	    else {
 		lost_percent = 0.0;
 	    }
+
+	    /* Calculate average latency */
+	    double latency_avg = 0.0;
+	    if (irp->latency_count > 0) {
+		latency_avg = irp->latency_sum / irp->latency_count;
+	    }
+
 	    if (test->json_output)
-		cJSON_AddItemToArray(json_interval_streams, iperf_json_printf("socket: %d  start: %f  end: %f  seconds: %f  bytes: %d  bits_per_second: %f  jitter_ms: %f  lost_packets: %d  packets: %d  lost_percent: %f  omitted: %b sender: %b", (int64_t) sp->socket, (double) st, (double) et, (double) irp->interval_duration, (int64_t) irp->bytes_transferred, bandwidth * 8, (double) irp->jitter * 1000.0, (int64_t) irp->interval_cnt_error, (int64_t) irp->interval_packet_count, (double) lost_percent, irp->omitted, sp->sender));
+		cJSON_AddItemToArray(json_interval_streams, iperf_json_printf("socket: %d  start: %f  end: %f  seconds: %f  bytes: %d  bits_per_second: %f  jitter_ms: %f  lost_packets: %d  packets: %d  lost_percent: %f  latency_min_ms: %f  latency_avg_ms: %f  latency_max_ms: %f  latency_count: %d  omitted: %b sender: %b", (int64_t) sp->socket, (double) st, (double) et, (double) irp->interval_duration, (int64_t) irp->bytes_transferred, bandwidth * 8, (double) irp->jitter * 1000.0, (int64_t) irp->interval_cnt_error, (int64_t) irp->interval_packet_count, (double) lost_percent, (double) irp->latency_min * 1000.0, (double) latency_avg * 1000.0, (double) irp->latency_max * 1000.0, (int64_t) irp->latency_count, irp->omitted, sp->sender));
 	    else
-		iperf_printf(test, report_bw_udp_format, sp->socket, mbuf, st, et, ubuf, nbuf, irp->jitter * 1000.0, irp->interval_cnt_error, irp->interval_packet_count, lost_percent, irp->omitted?report_omitted:"");
+		iperf_printf(test, report_bw_udp_format, sp->socket, mbuf, st, et, ubuf, nbuf, irp->jitter * 1000.0, irp->interval_cnt_error, irp->interval_packet_count, lost_percent, irp->latency_min * 1000.0, latency_avg * 1000.0, irp->latency_max * 1000.0, irp->omitted?report_omitted:"");
 	}
     }
 

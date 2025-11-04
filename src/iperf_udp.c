@@ -184,6 +184,34 @@ iperf_udp_recv(struct iperf_stream *sp)
 	iperf_time_diff(&arrival_time, &sent_time, &temp_time);
 	transit = iperf_time_in_secs(&temp_time);
 
+	/* Track latency statistics - both interval and cumulative */
+	if (first_packet) {
+	    /* Initialize latency tracking on first packet */
+	    sp->interval_latency_min = transit;
+	    sp->interval_latency_max = transit;
+	    sp->interval_latency_sum = transit;
+	    sp->interval_latency_count = 1;
+	    sp->cumulative_latency_min = transit;
+	    sp->cumulative_latency_max = transit;
+	    sp->cumulative_latency_sum = transit;
+	    sp->cumulative_latency_count = 1;
+	} else {
+	    /* Update interval latency statistics */
+	    if (transit < sp->interval_latency_min)
+		sp->interval_latency_min = transit;
+	    if (transit > sp->interval_latency_max)
+		sp->interval_latency_max = transit;
+	    sp->interval_latency_sum += transit;
+	    sp->interval_latency_count++;
+	    /* Update cumulative latency statistics */
+	    if (transit < sp->cumulative_latency_min)
+		sp->cumulative_latency_min = transit;
+	    if (transit > sp->cumulative_latency_max)
+		sp->cumulative_latency_max = transit;
+	    sp->cumulative_latency_sum += transit;
+	    sp->cumulative_latency_count++;
+	}
+
 	/* Hack to handle the first packet by initializing prev_transit. */
 	if (first_packet)
 	    sp->prev_transit = transit;

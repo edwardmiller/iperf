@@ -106,6 +106,10 @@ struct iperf_interval_results
     double    jitter;
     int64_t   outoforder_packets;
     int64_t   cnt_error;
+    double    latency_min;     /* minimum one-way latency in seconds */
+    double    latency_max;     /* maximum one-way latency in seconds */
+    double    latency_sum;     /* sum of one-way latencies in seconds */
+    int64_t   latency_count;   /* number of latency samples */
 
     int omitted;
 #if (defined(linux) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)) && \
@@ -236,6 +240,16 @@ struct iperf_stream
     int64_t   cnt_error;
     int64_t   omitted_cnt_error;
     uint64_t  target;
+    /* latency tracking for UDP - interval stats (reset each interval) */
+    double    interval_latency_min;        /* minimum one-way latency in seconds */
+    double    interval_latency_max;        /* maximum one-way latency in seconds */
+    double    interval_latency_sum;        /* sum of one-way latencies in seconds */
+    int64_t   interval_latency_count;      /* number of latency samples */
+    /* cumulative latency tracking for UDP (never reset) */
+    double    cumulative_latency_min;      /* overall minimum one-way latency */
+    double    cumulative_latency_max;      /* overall maximum one-way latency */
+    double    cumulative_latency_sum;      /* overall sum of latencies */
+    int64_t   cumulative_latency_count;    /* overall number of latency samples */
 
     struct sockaddr_storage local_addr;
     struct sockaddr_storage remote_addr;
